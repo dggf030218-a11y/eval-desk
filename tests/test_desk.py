@@ -99,9 +99,14 @@ def test_mismatch(tmp_path: Path) -> None:
 
 
 def test_ui_and_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    import streamlit as st
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv("EVAL_DB", str(tmp_path / "ui.db"))
+    download = Mock(wraps=st.download_button)
+    monkeypatch.setattr(st, "download_button", download)
     runner = CliRunner()
     for flags in ([], ["--judge"]):
         res = runner.invoke(
@@ -133,13 +138,20 @@ def test_ui_and_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         str(Path("streamlit_app.py").resolve()), default_timeout=30
     ).run()
     assert not at.exception
+    assert download.call_args.kwargs["label"] == "导出当前实验 Markdown 报告"
+    assert download.call_args.kwargs["file_name"] == "eval_report_run_2.md"
+    assert download.call_args.kwargs["data"] == report.read_text(encoding="utf8")
     assert at.sidebar.selectbox[0].options == [FIN]
     assert {"MAE · 分", "区间命中率", "专业度"} <= {m.label for m in at.metric}
     at.multiselect[1].select("score_drift").run()
     at.text_area[0].input("人工确认")
     at.button[0].click().run()
     assert any(r["note"] == "人工确认" for r in Store().read(2)[1])
+    assert "人工确认" in download.call_args.kwargs["data"]
+    assert "F107" in download.call_args.kwargs["data"]
     at.sidebar.selectbox[1].select(1).run()
+    assert download.call_args.kwargs["file_name"] == "eval_report_run_1.md"
+    assert download.call_args.kwargs["data"] == markdown(*Store().read(1))
     assert "专业度" not in [m.label for m in at.metric]
     assert at.text_area[0].value == ""
     assert not at.exception and "MAE · 分" in [m.label for m in at.metric]

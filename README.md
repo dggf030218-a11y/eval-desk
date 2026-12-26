@@ -1,65 +1,101 @@
-# eval-desk
+# eval-desk · 模拟面试 Prompt A/B 评测工作台
 
-本地、成对的 Prompt 回归评测。每行样本在同一实验内分别跑 A、B，按场景注册的裁判生成规则结果，另可追加专业度软评分。内置 431 金融复试模拟面试场景，提供 12 条合成样本。
+**[点击体验在线交互看板 ↗](https://dggf030218-a11y-eval-desk-streamlit-app-q65ksg.streamlit.app/)**
 
-## Windows PowerShell 快速开始
+内置 431 金融复试的 12 组离线 Mock 数据，打开即可体验，无需 API Key。公开看板的备注由访客共享，请勿填写个人信息。
 
-在仓库根目录执行。需要 Python 3.11+，以下命令不需要激活脚本。已有 .venv 可跳过创建，已有 .env 时请保留原配置。
+## 一次 Prompt 改动，哪些题变好了？
+
+考生说“负债越多税盾越大，所以全负债必然最优”，听起来流畅，却忽略了财务困境成本。模拟面试的 AI 考官可能给出高分，还把原题又问了一遍。把评分要求写严以后，又要检查简短但正确的答案有没有被误伤，以及返回格式是否仍能被产品读取。
+
+eval-desk 让两个版本评价同一批回答。先看整体指标，再回到具体题目核对评分和追问，最后结合用量决定下一步测什么。
+
+**建议先看两条样本**
+
+1. 在 **Bad Case 诊断台** 选择 **F102**。标准区间是 20–32 分，A 给出 62 分并重复题干，B 给出 26 分并转向利息税盾的应用。
+2. 筛选 **`invalid_json`** 查看 **F107**。A 只返回半截 JSON。即使考生答对了，产品也无法展示完整反馈。
+3. 点击顶部 **导出当前实验 Markdown 报告**，下载 `eval_report_run_<id>.md`。报告包含当前实验的汇总、失败原因和已保存备注，筛选不会缩小导出范围。
+
+## 怎么评
+
+| 环节 | 做法 | 要回答的问题 |
+|---|---|---|
+| 黄金测试集 | [12 条合成样本](datasets/sufe431_golden.jsonl)覆盖公司金融、投资学、国际金融、简历深挖，各 3 条。正常回答 6 条，流畅但答错、过短、离题各 2 条 | 新版纠正了哪些误判，又误伤了哪些正确回答？ |
+| 成对比较 | [v1](prompts/interview_431/v1_baseline.yaml)按整体表现判断，[v2](prompts/interview_431/v2_strict_rubric.yaml)先核验概念与方向，按表现分档，指出缺口并用新案例追问。两版沿用相同的 JSON 要求 | 改动是否改善了评分与追问？ |
+| [确定性规则](src/eval_desk/evaluators/plugins/interview_431.py) | 校验四个字段、每题分数区间、追问文字相似度和 3 秒时限。清理标点与空格后，追问为空或相似度 ≥ 0.85 就标错 | 哪个环节让结果不可用？ |
+| [可选 LLM 裁判](src/eval_desk/evaluators/llm_judge.py) | 用 `--judge` 给非空输出追加 1–5 分专业度与理由，独立展示，不改变规则通过率。离线裁判仅给模拟分 | 格式合格的反馈是否值得人工复核？ |
+| 成本监控 | 同时记录输入和输出 Token、耗时与估算费用。启用软裁判时计入额外用量和费用 | 减少一次误判要多花多少？ |
+
+## A/B 实测 · 内置 Mock
+
+下表来自默认顺序的 12 条样本，未启用额外裁判。模拟器读取标注，固定在 A 的第 2 条和第 7 条注入错误。**这些结果验证评测流程能识别预设问题，无法证明真实模型使用 v2 后也会得到同样提升。**
+
+| 指标 | A · v1_baseline | B · v2_strict_rubric | B 相对 A |
+|---|---:|---:|---:|
+| 规则通过率 | 83.33%（10/12） | 100%（12/12） | +16.67 个百分点 |
+| 区间命中率 | 90.91%（10/11） | 100%（12/12） | +9.09 个百分点 |
+| MAE，分 ↓ | 3.91 | 0.67 | −3.24 分 |
+| JSON 结构有效率 | 91.67%（11/12） | 100%（12/12） | +8.33 个百分点 |
+| 平均追问相似度 ↓ | 0.20 | 0.11 | −0.09 |
+| 平均延迟 | 733.50 ms | 733.50 ms | 持平 |
+| **估算 Token 总量** | **2,321** | **3,050** | **+729（31.41%）** |
+
+**为什么分母不同？** 规则通过率和结构有效率包含全部请求。F107 的 A 输出无法解析，所以只有 11 条能计算区间命中率、追问相似度和 MAE。MAE 取评分与每题标注区间中点的绝对差，再求平均。
+
+**值得上线吗？** 本轮 B 多通过两题，估算 Token 增加约三成，Mock 费用为零。真实决策还需固定模型、用留出的样本重复盲评，分开统计严重误判与正常答案误伤，再按输入和输出单价核算每场面试的增量费用。
+
+## 本地启动
+
+在仓库根目录用 Windows PowerShell 执行。需要 Python 3.11 或更高版本。已有虚拟环境和依赖时，只运行最后一行即可。
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -e ".[test]"
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-$desk = ".\.venv\Scripts\eval-desk.exe"
-& $desk list-scenarios
-& $desk run-ab --scenario interview_431 --prompt-a prompts/interview_431/v1_baseline.yaml --prompt-b prompts/interview_431/v2_strict_rubric.yaml --dataset datasets/sufe431_golden.jsonl --mock
-# 新数据库从 1 开始，已有历史时请按实际 Run ID 导出
-& $desk export-report --run-id 1
-.\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m streamlit run streamlit_app.py --server.address 127.0.0.1
 ```
 
-浏览器打开 http://127.0.0.1:8501 。侧栏选择场景和实验。错误筛选匹配任一标签，显示同一 case 的两版输出。备注按实验、样本、版本保存，重新导出报告即可包含最新备注。默认报告写入 reports/run_ID.md，可用 `--output path.md` 指定位置。
+打开 [本地看板](http://127.0.0.1:8501)。若 SQLite 中还没有面试实验，看板会自动创建一组离线 A/B。后续打开复用历史记录。部署到 Streamlit Community Cloud 时选择 `main` 分支和 `streamlit_app.py`。云端本地数据库丢失后会重新生成演示数据，历史备注不会恢复。
 
-## Streamlit Community Cloud
+<details>
+<summary>复现实验、导出报告与调用真实模型</summary>
 
-选择仓库的 `main` 分支，入口填写 `streamlit_app.py`。根目录 requirements.txt 列出运行依赖，无需配置 API Key。看板首次打开时，若库中没有 interview_431 实验，会自动用内置数据离线运行一次 A/B。重复访问沿用历史记录。云端本地数据库丢失时会重新生成示例，无法恢复此前的备注。公开实例中的实验和备注由访客共享，请勿填写敏感信息。
+```powershell
+$desk = ".\.venv\Scripts\eval-desk.exe"
+& $desk list-scenarios
+& $desk run-ab --scenario interview_431 --prompt-a prompts/interview_431/v1_baseline.yaml --prompt-b prompts/interview_431/v2_strict_rubric.yaml --dataset datasets/sufe431_golden.jsonl --mock
+# 将 1 替换为上一步打印的 Run ID
+& $desk export-report --run-id 1
+.\.venv\Scripts\python.exe -m pytest -q
+```
 
-## 运行方式与数据边界
+- CLI 默认输出到 `reports/run_ID.md`，可用 `--output` 自定义路径。数据默认写入 `eval.sqlite3`，可通过 `EVAL_DB` 修改。
+- 真实调用前，将 [.env.example](.env.example) 复制为本地 `.env`，配置 `OPENAI_API_KEY`、`OPENAI_MODEL` 和可选的 `OPENAI_BASE_URL`，再去掉 `--mock`。输入会发送给配置的服务，启用 `--judge` 还会发送模型回答。请先脱敏，不要提交密钥和数据库。
+- 在 `.env` 设置每百万 Token 的美元单价 `INPUT_USD_PER_MILLION` 和 `OUTPUT_USD_PER_MILLION`，未配置时费用显示为零。无用量数据时按 UTF-8 字节数除以 3 向上取整估算 Token。
+- `--concurrency` 默认为 6。主请求延迟不含排队和软裁判耗时。调用失败会记录 `request_error` 并保留本轮结果。
 
-- 离线必须显式传 `--mock`。模拟器读取标注和 YAML 的 variant，按文件顺序定点注入错误。面试每 12 条中第 2 条漂移并重复追问，第 7 条损坏 JSON。strict 走理想路径。结果用于检查流程，不能证明 Prompt 实际提升。
-- 真实模式在根目录 .env 填写 OPENAI_API_KEY、OPENAI_MODEL 和可选 OPENAI_BASE_URL（含兼容端点前缀，如 /v1），去掉 `--mock`。系统已设置的同名环境变量优先。Prompt 只插入 input，线上请求会向所配置服务传送输入，请先脱敏。不要把密钥写进 YAML 或日志。未配置 Key 时拒绝线上运行。
-- `--concurrency 6` 控制在途任务数，范围 1–100。SDK 超时配置 45 秒，最多重试两次。请求失败按条记录 request_error，保留本轮并返回退出码 1。业务不通过本身不会导致 CLI 异常。输入、重复 ID 和场景在发请求前校验。
-- `--judge` 为非空输出增加一次专业度评审，发送输入与原始回答，线上使用同一模型。离线使用 MockJudgeClient。软分 1–5 和理由写入 judge，不改变硬通过率。软裁判失败单独记录，不以模拟分填补线上缺失值。
-- 费用按 (输入 tokens × INPUT_USD_PER_MILLION + 输出 tokens × OUTPUT_USD_PER_MILLION) / 1,000,000 美元估算。两项默认 0，请按实际费率填写。总量和费用包含软裁判，主请求延迟单列，不含排队和软裁判时间。无 usage 时按 UTF-8 字节数 / 3 向上取整近似。失败请求的未知用量无法计费。
-- EVAL_DB 默认当前目录 eval.sqlite3，WAL 模式，单次实验完成后事务写入。数据库包含完整输入、标注、返回与备注，未加密。限制本地文件权限，分享报告前检查内容。请在项目根目录运行，样本与 Prompt 作为可编辑外部文件提供。
+</details>
 
-## 架构
+## 架构与扩展
 
 ```mermaid
 flowchart LR
-  CLI[Typer CLI] --> R[EvalRunner]
-  D[JSONL + YAML] --> R
-  R --> C[AsyncOpenAI / MockLLMClient]
-  C --> E[场景规则裁判]
-  P[plugins 自动发现] --> G[registry]
-  G --> E
-  C -.可选.-> J[专业度裁判]
-  J --> S[(SQLite)]
-  E --> S
-  S --> M[共享指标汇总]
-  M --> T[Markdown]
-  M --> U[Streamlit + Plotly]
+  D[样本与两版 Prompt] --> R[EvalRunner 并发执行]
+  R --> M[真实模型或 Mock]
+  M --> E[场景规则裁判]
+  P[插件注册表] --> E
+  M -.可选.-> J[LLM 专业度裁判]
+  E --> S[(SQLite)]
+  J --> S
+  S --> V[共享指标汇总]
+  V --> U[Streamlit 看板]
+  V --> T[Markdown 报告]
   U -->|人工备注| S
 ```
 
-## 指标口径
+[注册表](src/eval_desk/evaluators/registry.py)自动发现插件。每个插件负责样本校验、裁判规则和可选的模拟输出，返回统一的通过状态、指标、错误标签与原因。看板从指标字典生成卡片和图表，新增场景无需改执行引擎或看板。
 
-- 每版规则通过率 = 无硬错误条数 / 全部条数。严格 JSON 校验，拒绝多余字段、字符串冒充数字和布尔值。无效结构或调用失败计入结构有效率分母，不填造业务分。各指标独立取算术平均，报告括号为有效条数。全部缺失显示为缺项。延迟严格大于 3000 ms 标记 high_latency。
-- 面试 score 为 0–100，闭区间命中记 1。MAE 为预测与标注区间中点的绝对误差均值。去标点、空格、折叠大小写后用 SequenceMatcher，比例 ≥ 0.85 判重复，不检测语义改写。
-- 插件动态指标应避免与 pass_rate、latency_ms、total_tokens、cost_usd、professionalism 重名。可在插件 labels 提供显示名称。
-
-## 如何在 5 分钟内新增评测插件
+<details>
+<summary>如何在 5 分钟内新增评测插件</summary>
 
 在 src/eval_desk/evaluators/plugins/ 下创建 echo.py。插件目录自动导入，只放可信代码。引擎与看板无需改动。
 
@@ -100,3 +136,5 @@ class Echo(BaseEvaluator):
 ```
 
 扩展测试参照 tests/test_desk.py。每个插件实例会在同一批次共享，避免保存随样本变化的可变状态。
+
+</details>

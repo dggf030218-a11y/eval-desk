@@ -45,7 +45,11 @@ def dashboard(run: Row, rows: list[Row]) -> None:
     if cfg["mock"]:
         st.info("离线模拟使用黄金标注，结果仅供验证流程。")
     st.download_button(
-        "下载 Markdown 报告", markdown(run, rows), f"run_{run['run_id']}.md"
+        label="导出当前实验 Markdown 报告",
+        data=markdown(run, rows),
+        file_name=f"eval_report_run_{run['run_id']}.md",
+        mime="text/markdown; charset=utf-8",
+        type="primary",
     )
     for arm, data in stats.items():
         st.subheader(f"{arm}　{cfg['prompts'][arm]['version']}")
