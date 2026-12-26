@@ -58,6 +58,23 @@ class EvalRunner:
         mock: bool = False,
         judge: bool = False,
     ) -> int:
+        config, rows = await self.evaluate_ab(
+            scenario, prompt_a, prompt_b, dataset, mock, judge
+        )
+        rid = self.store.save(scenario, config, rows)
+        log.info("scenario=%s run_id=%d results=%d", scenario, rid, len(rows))
+        return rid
+
+    async def evaluate_ab(
+        self,
+        scenario: str,
+        prompt_a: Path,
+        prompt_b: Path,
+        dataset: Path,
+        mock: bool = False,
+        judge: bool = False,
+    ) -> tuple[Row, list[Row]]:
+        """Evaluate a prompt pair without writing to the database."""
         plugin = get_evaluator(scenario)
         prompts = {
             arm: Prompt.model_validate(
@@ -170,6 +187,4 @@ class EvalRunner:
             "pricing": pricing.model_dump(),
             "prompts": {k: p.model_dump() for k, p in prompts.items()},
         }
-        rid = self.store.save(scenario, config, rows)
-        log.info("scenario=%s run_id=%d results=%d", scenario, rid, len(rows))
-        return rid
+        return config, rows

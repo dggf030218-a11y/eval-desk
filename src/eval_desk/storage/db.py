@@ -1,7 +1,8 @@
 import json
 import os
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,21 @@ class Store:
         self.path = path or Path(os.getenv("EVAL_DB") or "eval.sqlite3")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
+            # Concurrent first opens can return SQLITE_BUSY while changing
+            # the journal mode, even with a connection busy timeout.
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    db.execute("PRAGMA journal_mode=WAL").fetchone()
+                    break
+                except sqlite3.OperationalError as exc:
+                    if (
+                        getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY
+                        or time.monotonic() >= deadline
+                    ):
+                        raise
+                    time.sleep(0.05)
             db.executescript("""
-   PRAGMA journal_mode=WAL;
    CREATE TABLE IF NOT EXISTS eval_runs(
     run_id INTEGER PRIMARY KEY, scenario TEXT NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP, config JSON NOT NULL);
@@ -42,36 +56,56 @@ class Store:
 
     def save(self, scenario: str, config: Row, rows: list[Row]) -> int:
         with self.connection() as db:
-            rid = db.execute(
-                "INSERT INTO eval_runs(scenario,config) VALUES (?,?)",
-                (scenario, encode(config)),
-            ).lastrowid
-            assert rid is not None
-            db.executemany(
-                """INSERT INTO eval_results (
+            return self._insert_run(db, scenario, config, rows)
+
+    def ensure_run(
+        self, scenario: str, generate: Callable[[], tuple[Row, list[Row]]]
+    ) -> None:
+        """Serialize first-time initialization across sessions sharing this database."""
+        query = "SELECT 1 FROM eval_runs WHERE scenario=? LIMIT 1"
+        with self.connection() as db:
+            if db.execute(query, (scenario,)).fetchone():
+                return
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(query, (scenario,)).fetchone():
+                # Only short, offline work belongs inside this write transaction.
+                config, rows = generate()
+                self._insert_run(db, scenario, config, rows)
+
+    @staticmethod
+    def _insert_run(
+        db: sqlite3.Connection, scenario: str, config: Row, rows: list[Row]
+    ) -> int:
+        rid = db.execute(
+            "INSERT INTO eval_runs(scenario,config) VALUES (?,?)",
+            (scenario, encode(config)),
+        ).lastrowid
+        assert rid is not None
+        db.executemany(
+            """INSERT INTO eval_results (
    run_id,case_id,arm,sample,raw_output,parsed,latency_ms,input_tokens,output_tokens,
    cost_usd,estimated,passed,metrics,bad_case_tags,details,judge,note) VALUES
    (:run_id,:case_id,:arm,:sample,:raw_output,:parsed,:latency_ms,:input_tokens,:output_tokens,
    :cost_usd,:estimated,:passed,:metrics,:bad_case_tags,:details,:judge,'')""",
-                [
-                    dict(
-                        r,
-                        run_id=rid,
-                        **{
-                            k: encode(r[k])
-                            for k in (
-                                "sample",
-                                "parsed",
-                                "metrics",
-                                "bad_case_tags",
-                                "judge",
-                            )
-                        },
-                    )
-                    for r in rows
-                ],
-            )
-            return rid
+            [
+                dict(
+                    r,
+                    run_id=rid,
+                    **{
+                        k: encode(r[k])
+                        for k in (
+                            "sample",
+                            "parsed",
+                            "metrics",
+                            "bad_case_tags",
+                            "judge",
+                        )
+                    },
+                )
+                for r in rows
+            ],
+        )
+        return rid
 
     def runs(self) -> list[Row]:
         with self.connection() as db:

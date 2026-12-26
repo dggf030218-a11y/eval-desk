@@ -8,7 +8,7 @@
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -e ".[test]"
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 $desk = ".\.venv\Scripts\eval-desk.exe"
 & $desk list-scenarios
@@ -20,6 +20,10 @@ $desk = ".\.venv\Scripts\eval-desk.exe"
 ```
 
 浏览器打开 http://127.0.0.1:8501 。侧栏选择场景和实验。错误筛选匹配任一标签，显示同一 case 的两版输出。备注按实验、样本、版本保存，重新导出报告即可包含最新备注。默认报告写入 reports/run_ID.md，可用 `--output path.md` 指定位置。
+
+## Streamlit Community Cloud
+
+选择仓库的 `main` 分支，入口填写 `streamlit_app.py`。根目录 requirements.txt 列出运行依赖，无需配置 API Key。看板首次打开时，若库中没有 interview_431 实验，会自动用内置数据离线运行一次 A/B。重复访问沿用历史记录。云端本地数据库丢失时会重新生成示例，无法恢复此前的备注。公开实例中的实验和备注由访客共享，请勿填写敏感信息。
 
 ## 运行方式与数据边界
 

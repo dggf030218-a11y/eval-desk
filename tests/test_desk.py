@@ -225,3 +225,57 @@ def test_duplicate_registration() -> None:
 
     with pytest.raises(ValueError, match="名称重复"):
         register_evaluator(FIN)(type(get_evaluator(FIN)))
+
+
+def test_cloud_cold_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from streamlit.testing.v1 import AppTest
+
+    entry = Path("streamlit_app.py").resolve()
+    path = tmp_path / "cloud.sqlite3"
+    monkeypatch.setenv("EVAL_DB", str(path))
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.chdir(tmp_path)
+    app_test = AppTest.from_file(str(entry), default_timeout=30).run()
+    assert not app_test.exception
+    assert app_test.get("plotly_chart") and len(app_test.code) == 2
+    assert "score_drift" in app_test.multiselect[1].options
+    db = Store(path)
+    run, rows = db.read(1)
+    assert run["scenario"] == FIN and run["config"]["mock"]
+    assert len(rows) == 24
+    db.annotate(1, "F102", "A", "保留")
+    app_test.run()
+    assert not app_test.exception and len(db.runs()) == 1
+    assert any(row["note"] == "保留" for row in db.read(1)[1])
+
+
+@pytest.mark.parametrize("other_history", [False, True])
+def test_concurrent_demo(tmp_path: Path, other_history: bool) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from eval_desk.ui.app import ensure_demo
+
+    path = tmp_path / "shared.sqlite3"
+    if other_history:
+        Store(path).save("another", {}, [])
+
+    def visit(database: Path) -> None:
+        ensure_demo(Store(database))
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(visit, [path] * 6))
+    db = Store(path)
+    expected = [FIN, "another"] if other_history else [FIN]
+    assert [r["scenario"] for r in db.runs()] == expected
+    assert len(db.read(len(expected))[1]) == 24
+
+
+def test_cloud_requirements() -> None:
+    import tomllib
+
+    dependencies = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf8"))[
+        "project"
+    ]["dependencies"]
+    assert set(dependencies) <= set(
+        Path("requirements.txt").read_text(encoding="utf8").splitlines()
+    )

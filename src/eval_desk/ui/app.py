@@ -1,9 +1,32 @@
+import asyncio
+from pathlib import Path
+
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
 from eval_desk.report import display, labels, markdown, summarize
+from eval_desk.runner.engine import EvalRunner
 from eval_desk.storage.db import Row, Store
+
+
+def ensure_demo(store: Store) -> None:
+    scenario = "interview_431"
+    root = Path(__file__).resolve().parents[3]
+    prompts = root / "prompts" / scenario
+
+    def generate() -> tuple[Row, list[Row]]:
+        return asyncio.run(
+            EvalRunner(store).evaluate_ab(
+                scenario,
+                prompts / "v1_baseline.yaml",
+                prompts / "v2_strict_rubric.yaml",
+                root / "datasets" / "sufe431_golden.jsonl",
+                mock=True,
+            )
+        )
+
+    store.ensure_run(scenario, generate)
 
 
 def dashboard(run: Row, rows: list[Row]) -> None:
@@ -129,6 +152,7 @@ def diagnose(store: Store, rid: int, rows: list[Row]) -> None:
 def main() -> None:
     st.set_page_config(page_title="Eval Desk", layout="wide")
     store = Store()
+    ensure_demo(store)
     runs = store.runs()
     st.sidebar.title("Eval Desk")
     if not runs:
