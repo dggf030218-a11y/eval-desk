@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eval-desk"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+ "pydantic>=2.7,<3", "openai>=1.40,<3", "typer>=0.16,<1", "rich>=13",
+ "streamlit>=1.42,<2", "plotly>=5.20,<7", "PyYAML>=6", "python-dotenv>=1"
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "ruff>=0.9"]
+
+[project.scripts]
+eval-desk = "eval_desk.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
